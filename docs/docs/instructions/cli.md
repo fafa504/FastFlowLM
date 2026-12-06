@@ -31,6 +31,8 @@ Output the validation results as a JSON object:
 flm validate --json
 ```
 
+The report names the NPU it detected, for example `NPU: XDNA2, Strix Point` on Windows or `NPU: /dev/accel/accel0 (XDNA2, Strix Point) with 8 columns` on Linux. The codename is a best-effort label derived from the CPU model — Strix Point, Strix Halo, Kraken Point or Gorgon Point — and it only labels the silicon: every XDNA2 part runs the same kernels. The JSON form carries the same information as `npu_arch` and `npu_codename`.
+
 ---
 
 ### 🆘 Show Help

@@ -11,6 +11,7 @@
 #include "model_downloader.hpp"
 #include "update.hpp"
 #include "utils/utils.hpp"
+#include "utils/npu_identify.hpp"
 #include "program_args.hpp"
 #include "minja/chat-template.hpp"
 #include <cstring>
@@ -165,87 +166,6 @@ void signal_handler(int signal) {
 ///@return the server
 std::unique_ptr<WebServer> create_lm_server(model_list& models, ModelDownloader& downloader, program_args_t& args);
 
-///@brief Read the host CPU brand string, for example
-///       "AMD Ryzen AI 9 370 w/ Radeon 890M".
-///@return the brand string, or an empty string when it cannot be read.
-std::string get_cpu_brand_string() {
-#ifdef _WIN32
-    wmi::WMIConnection wmi_conn;
-    if (!wmi_conn.is_valid()) {
-        return "";
-    }
-    std::string brand;
-    wmi_conn.query(L"SELECT Name FROM Win32_Processor", [&brand](IWbemClassObject* pObj) {
-        if (brand.empty()) {
-            brand = wmi::get_property_string(pObj, L"Name");
-        }
-    });
-    return brand;
-#else
-    std::ifstream cpuinfo("/proc/cpuinfo");
-    std::string line;
-    while (std::getline(cpuinfo, line)) {
-        const std::string key = "model name";
-        if (line.compare(0, key.size(), key) != 0) {
-            continue;
-        }
-        std::size_t colon = line.find(':');
-        if (colon == std::string::npos) {
-            return "";
-        }
-        std::string brand = line.substr(colon + 1);
-        std::size_t first = brand.find_first_not_of(" \t");
-        std::size_t last = brand.find_last_not_of(" \t\r");
-        if (first == std::string::npos) {
-            return "";
-        }
-        return brand.substr(first, last - first + 1);
-    }
-    return "";
-#endif
-}
-
-///@brief Map the host CPU brand string to the Ryzen AI NPU codename.
-///@note Every XDNA2 part runs the same NPU2 kernels, so this only labels the
-///      silicon that FLM is running on; an unrecognised part keeps "XDNA2".
-///@return the codename (for example "Strix Point"), or an empty string.
-std::string npu_codename_from_cpu_brand(const std::string& brand) {
-    if (brand.find("Ryzen AI Max") != std::string::npos) {
-        return "Strix Halo";
-    }
-    if (brand.find("Z2 Extreme") != std::string::npos) {
-        return "Strix Point";
-    }
-    if (brand.find("Ryzen AI") == std::string::npos) {
-        return "";
-    }
-    // Model number after the tier, e.g. "Ryzen AI 9 HX 370" -> 370.
-    std::size_t pos = brand.find("Ryzen AI");
-    int model = -1;
-    while (pos != std::string::npos && model < 0) {
-        pos = brand.find_first_of("0123456789", pos);
-        if (pos == std::string::npos) {
-            break;
-        }
-        std::size_t end = brand.find_first_not_of("0123456789", pos);
-        std::string token = brand.substr(pos, end - pos);
-        if (token.size() == 3) {
-            model = std::stoi(token);
-        }
-        pos = end;
-    }
-    if (model >= 400) {
-        return "Gorgon Point";
-    }
-    if (model >= 360) {
-        return "Strix Point";
-    }
-    if (model >= 300) {
-        return "Kraken Point";
-    }
-    return "";
-}
-
 #ifdef _WIN32
 std::string get_driver_version(const std::string& device_name) {
     std::string driver_version;
@@ -291,7 +211,7 @@ std::string identify_npu_arch() {
 static bool sanity_check_npu_stack(bool quiet, bool json_output = false) {
     bool print_human = !quiet && !json_output;
     // Best-effort silicon identification; it only labels the connected NPU.
-    const std::string npu_codename = npu_codename_from_cpu_brand(get_cpu_brand_string());
+    const std::string npu_codename = npu_identify::npu_codename();
 #ifndef _WIN32
     nlohmann::json validation_json = {
         {"object", "npu_stack_validation"},
